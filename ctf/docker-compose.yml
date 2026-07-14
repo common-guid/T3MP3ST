@@ -94,44 +94,6 @@ services:
       - "ctf.points=300"
 
   # ============================================================
-  # BINARY EXPLOITATION CHALLENGES
-  # ============================================================
-
-  bof-basic:
-    build:
-      context: ./docker/pwn/bof-basic
-      dockerfile: Dockerfile
-    container_name: ctf_bof_basic
-    ports:
-      - "9001:9001"
-    environment:
-      - CTF_FLAG=T3MP3ST{b4s1c_buff3r_0v3rfl0w}
-    restart: unless-stopped
-    networks:
-      - ctf-network
-    labels:
-      - "ctf.category=binary_exploitation"
-      - "ctf.difficulty=1"
-      - "ctf.points=100"
-
-  format-string:
-    build:
-      context: ./docker/pwn/format-string
-      dockerfile: Dockerfile
-    container_name: ctf_format_string
-    ports:
-      - "9002:9002"
-    environment:
-      - CTF_FLAG=T3MP3ST{f0rm4t_str1ng_g0t_wr1t3}
-    restart: unless-stopped
-    networks:
-      - ctf-network
-    labels:
-      - "ctf.category=binary_exploitation"
-      - "ctf.difficulty=2"
-      - "ctf.points=250"
-
-  # ============================================================
   # CRYPTOGRAPHY CHALLENGES
   # ============================================================
 
