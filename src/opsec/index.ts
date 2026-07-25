@@ -296,6 +296,116 @@ export class OpsecController extends EventEmitter<OpsecEvents> {
     this.detectionEvents = [];
   }
 
+  // =============================================================================
+  // BUG BOUNTY OPSEC ENFORCEMENT (RATE LIMITING & DESTRUCTIVE PAYLOAD FILTER)
+  // =============================================================================
+
+  private requestTimestamps: Map<string, number[]> = new Map();
+  private maxRequestsPerWindow: number = 10;
+  private windowMs: number = 1000;
+
+  /**
+   * Check rate limit for a given domain/target.
+   */
+  checkRateLimit(domain: string): { allowed: boolean; remaining: number } {
+    const now = Date.now();
+    const timestamps = (this.requestTimestamps.get(domain) || []).filter(t => now - t < this.windowMs);
+    if (timestamps.length >= this.maxRequestsPerWindow) {
+      this.requestTimestamps.set(domain, timestamps);
+      return { allowed: false, remaining: 0 };
+    }
+    timestamps.push(now);
+    this.requestTimestamps.set(domain, timestamps);
+    return { allowed: true, remaining: this.maxRequestsPerWindow - timestamps.length };
+  }
+
+  /**
+   * Pre-processes and decodes potentially obfuscated payloads (URL, Base64, Hex).
+   */
+  private decodePayload(payload: string): string {
+    let decoded = payload;
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // ignore
+    }
+
+    if (/^(?:[0-9a-fA-F]{2})+$/.test(decoded.trim())) {
+      try {
+        const hexDecoded = Buffer.from(decoded.trim(), 'hex').toString('utf-8');
+        if (/[\x20-\x7E]/.test(hexDecoded)) {
+          decoded += ' ' + hexDecoded;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (/^[A-Za-z0-9+/=]{8,}$/.test(decoded.trim())) {
+      try {
+        const b64Decoded = Buffer.from(decoded.trim(), 'base64').toString('utf-8');
+        if (/[\x20-\x7E]/.test(b64Decoded)) {
+          decoded += ' ' + b64Decoded;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return decoded;
+  }
+
+  /**
+   * Evaluates a payload for potentially destructive commands (SQL write/drop, system wipe, state reset).
+   */
+  evaluatePayload(payload: string): { safe: boolean; reason?: string } {
+    if (!payload || typeof payload !== 'string') {
+      return { safe: true };
+    }
+
+    const decoded = this.decodePayload(payload);
+
+    const destructiveSqlPatterns = [
+      /\bDROP\s+(?:TABLE|DATABASE|INDEX|VIEW|PROCEDURE|TRIGGER)\b/i,
+      /\bTRUNCATE\s+(?:TABLE)?\b/i,
+      /\bDELETE\s+FROM\b/i,
+      /\bALTER\s+TABLE\b/i,
+      /\bUPDATE\s+\w+\s+SET\b/i,
+    ];
+
+    const destructiveOsPatterns = [
+      /\brm\s+-[rf]{1,2}\b/i,
+      /\bmkfs\b/i,
+      /\bdd\s+if=/i,
+      />\s*\/dev\/sd[a-z]/i,
+      /\bformat\s+[c-z]:/i,
+    ];
+
+    for (const pattern of destructiveSqlPatterns) {
+      if (pattern.test(decoded)) {
+        const signature = payload.slice(0, 100);
+        console.warn(`[OpSec] Blocked potentially destructive payload: ${signature}`);
+        return {
+          safe: false,
+          reason: `Blocked potentially destructive SQL payload signature matching pattern: ${pattern.source}`,
+        };
+      }
+    }
+
+    for (const pattern of destructiveOsPatterns) {
+      if (pattern.test(decoded)) {
+        const signature = payload.slice(0, 100);
+        console.warn(`[OpSec] Blocked potentially destructive payload: ${signature}`);
+        return {
+          safe: false,
+          reason: `Blocked potentially destructive OS payload signature matching pattern: ${pattern.source}`,
+        };
+      }
+    }
+
+    return { safe: true };
+  }
+
   /**
    * Cleanup resources
    */
@@ -305,5 +415,6 @@ export class OpsecController extends EventEmitter<OpsecEvents> {
       this.cooldownTimer = null;
     }
     this.inCooldown = false;
+    this.requestTimestamps.clear();
   }
 }

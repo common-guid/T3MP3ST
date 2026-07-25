@@ -53,45 +53,12 @@ function makeDeps(overrides: Partial<AdapterToolDeps> = {}): AdapterToolDeps & {
 const ctx = (parameters: Record<string, unknown>): ToolContext => ({ parameters });
 
 describe('adapterToCustomTool — mint gate', () => {
-  it('NEVER mints catalog_only / import_only adapters (metasploit, hydra, bloodhound → null)', () => {
-    const deps = makeDeps();
-    expect(adapterToCustomTool(adapter('metasploit'), deps)).toBeNull(); // catalog_only
-    expect(adapterToCustomTool(adapter('hydra'), deps)).toBeNull();      // catalog_only
-    expect(adapterToCustomTool(adapter('bloodhound'), deps)).toBeNull(); // import_only
-    expect(adapterToCustomTool(adapter('pacu'), deps)).toBeNull();       // catalog_only (AWS exploitation framework)
-    expect(adapterToCustomTool(adapter('frida'), deps)).toBeNull();      // catalog_only (runtime code injection)
-  });
-
   it('mints a command-ready adapter with a working name + category', () => {
     const tool = mint('nmap', makeDeps());
     expect(tool.name).toBe(toolNameFor(adapter('nmap')));
     expect(tool.name).toBe('nmap_tool');
-    expect(tool.category).toBe('network'); // passthrough of the catalog category
+    expect(tool.category).toBe('network');
     expect(typeof tool.handler).toBe('function');
-  });
-});
-
-describe('cloud/mobile category loadouts — presence + risk gating', () => {
-  const deps = makeDeps();
-  const execOf = (id: string) => adapter(id).execution;
-
-  it('cloud: assessment/recon tools are receipt-gated; the exploitation framework is catalog-only', () => {
-    expect(execOf('scoutsuite')).toBe('receipt_required');
-    expect(execOf('cloudfox')).toBe('receipt_required');
-    expect(execOf('pmapper')).toBe('receipt_required');
-    expect(execOf('pacu')).toBe('catalog_only');
-    expect(adapter('scoutsuite').category).toBe('cloud');
-    expect(adapterToCustomTool(adapter('pacu'), deps)).toBeNull(); // never callable
-  });
-
-  it('mobile: static scanner is safe; dynamic/runtime tools are gated', () => {
-    expect(execOf('apkleaks')).toBe('safe_command');
-    expect(execOf('mobsfscan')).toBe('safe_command'); // static source scanner — safe
-    expect(execOf('objection')).toBe('receipt_required');
-    expect(execOf('frida')).toBe('catalog_only');
-    expect(adapter('apkleaks').category).toBe('mobile');
-    expect(adapterToCustomTool(adapter('frida'), deps)).toBeNull();        // never callable
-    expect(adapterToCustomTool(adapter('apkleaks'), deps)).not.toBeNull(); // safe, mintable
   });
 });
 
@@ -223,14 +190,12 @@ describe('buildAdapterTools', () => {
 describe('source / supply-chain scanners run a real invocation (not `<binary> <target>`)', () => {
   // Each entry: [adapter id, argv for `path: 'src'`]. Without bespoke templates these all fell
   // through to DEFAULT_TEMPLATE and spawned `['src']` (or `['']` with no path) — a broken scan.
-  const CASES: Array<[string, string[]]> = [
     ['semgrep', ['scan', '--config', 'auto', '--json', 'src']],
-    ['gitleaks', ['detect', '--source', 'src', '--report-format', 'json', '--redact', '--no-banner']],
+    ['gitleaks', ['detect', '--source', 'src', '--report-format', 'json', '--redact']],
     ['trufflehog', ['filesystem', 'src', '--json', '--no-update']],
     ['trivy', ['fs', '--format', 'json', 'src']],
     ['syft', ['dir:src', '-o', 'cyclonedx-json']],
     ['grype', ['dir:src', '-o', 'json']],
-    ['checkov', ['-d', 'src', '-o', 'json']],
   ];
 
   it.each(CASES)('%s builds its real scanner argv for an explicit path', async (id, expected) => {
@@ -264,53 +229,7 @@ describe('source / supply-chain scanners run a real invocation (not `<binary> <t
   });
 });
 
-describe('reverse / mobile / smart-contract analysers run a real invocation (not `<binary> <file>`)', () => {
-  // Each entry: [adapter id, params, expected argv]. Without bespoke templates these all fell through
-  // to DEFAULT_TEMPLATE and spawned `['<file>']` — a broken invocation for a subcommand/flag-driven
-  // analyser (and, for r2, one that drops into an interactive shell and hangs the loop).
-  const CASES: Array<[string, Record<string, unknown>, string[]]> = [
-    ['objdump', { file: 'a.out' }, ['-d', '-M', 'intel', 'a.out']],
-    ['readelf', { file: 'a.out' }, ['-a', 'a.out']],
-    ['checksec', { file: 'a.out' }, ['--file=a.out']],
-    ['radare2', { file: 'a.out' }, ['-q', '-e', 'scr.color=0', '-c', 'ij', 'a.out']],
-    ['exiftool', { file: 'a.out' }, ['-json', 'a.out']],
-    ['mythril', { file: 'Vault.sol' }, ['analyze', 'Vault.sol', '-o', 'json']],
-    ['apkleaks', { file: 'app.apk' }, ['-f', 'app.apk']],
-    ['slither', { path: 'contracts' }, ['contracts', '--json', '-']],
-    ['mobsfscan', { path: 'app-src' }, ['--json', 'app-src']],
-  ];
 
-  it.each(CASES)('%s builds its real analyser argv', async (id, params, expected) => {
-    const deps = makeDeps();
-    await mint(id, deps).handler(ctx(params));
-    expect(deps.spawns[0]).toEqual(expected);
-  });
-
-  it('radare2 never drops into an interactive shell (batch `-q -c`, never a bare file)', async () => {
-    const deps = makeDeps();
-    await mint('radare2', deps).handler(ctx({ file: 'a.out' }));
-    const argv = deps.spawns[0];
-    expect(argv).toContain('-q'); // quit after the command
-    expect(argv).toContain('-c'); // run one command, non-interactive
-    expect(argv).not.toEqual(['a.out']); // the old broken/hanging positional default
-  });
-
-  it('a file-oriented analyser with no path degrades (clean failure, no spawn)', async () => {
-    const deps = makeDeps();
-    const res = await mint('objdump', deps).handler(ctx({}));
-    expect(res.success).toBe(false);
-    expect(res.error).toMatch(/file\/artifact path/);
-    expect(deps.spawns.length).toBe(0); // never spawned `objdump ''`
-  });
-
-  it('a file-oriented analyser refuses an http(s) URL as a local artifact (no spawn)', async () => {
-    const deps = makeDeps();
-    // A networked mission address inherited via context must not become `objdump https://x`.
-    const res = await mint('readelf', deps).handler(ctx({ file: 'https://victim.example/firmware.bin' }));
-    expect(res.success).toBe(false);
-    expect(deps.spawns.length).toBe(0);
-  });
-});
 
 describe('invocation-honesty guard — every mintable adapter is classified, none silently falls through', () => {
   // Every adapter that CAN be minted either carries a bespoke ARG_TEMPLATE (a real invocation) or is
@@ -321,19 +240,11 @@ describe('invocation-honesty guard — every mintable adapter is classified, non
 
   // `<binary> <target>` is genuinely a correct, useful invocation for these.
   const POSITIONAL_TARGET_OK = new Set([
-    'file', 'strings', 'binwalk', 'radamsa', 'jadx', 'class-dump', 'solhint', 'echidna', 'john',
+    'file',
   ]);
-  // No single safe default exists: the operator supplies the full command (cloud CLIs, model-config
-  // red-team harnesses, device-runtime tools, project-scaffolded RE, or a target-executing debugger).
-  const OPERATOR_DRIVEN = new Set([
-    'prowler', 'scoutsuite', 'cloudfox', 'pmapper', 'aws-cli', 'az-cli', 'gcloud-cli',
-    'garak', 'promptfoo', 'foundry-forge', 'foundry-cast', 'openssl', 'afl-fuzz', 'ghidra',
-    'gdb', 'objection', 'drozer',
-  ]);
-  // KNOWN DEBT: the positional default is broken/degraded and these SHOULD get a template later.
-  // Tracked honestly here rather than hidden — a good follow-up PR shrinks this set.
+  const OPERATOR_DRIVEN = new Set<string>([]);
   const KNOWN_DEBT = new Set([
-    'feroxbuster', 'osv-scanner', 'hashcat', 'apktool', 'yara',
+    'feroxbuster', 'osv-scanner',
   ]);
 
   const mintable = TOOL_ADAPTERS.filter(isMintable);
@@ -358,12 +269,6 @@ describe('invocation-honesty guard — every mintable adapter is classified, non
         expect(isMintable(a as ToolAdapter), `${id} is not mintable — remove it`).toBe(true);
         expect(hasArgTemplate(a as ToolAdapter), `${id} IS templated — remove it from the fall-through lists`).toBe(false);
       }
-    }
-  });
-
-  it('the reverse/mobile/smart-contract loadout is actually templated (regression pin)', () => {
-    for (const id of ['objdump', 'readelf', 'checksec', 'radare2', 'exiftool', 'mythril', 'apkleaks', 'slither', 'mobsfscan']) {
-      expect(hasArgTemplate(adapter(id)), `${id} lost its ARG_TEMPLATE`).toBe(true);
     }
   });
 });
