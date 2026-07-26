@@ -212,28 +212,45 @@ async function fetchOneFile(repoPath, destPath) {
 }
 
 async function fetchTreeRecursive(upstreamPath, outDir) {
-  const tree = await getRepoTree();
-  const want = tree.filter(t => t.path === upstreamPath || t.path.startsWith(upstreamPath + '/'));
-  const files = want.filter(t => t.type === 'blob');
-  if (files.length === 0) throw new Error(`no files under ${upstreamPath} (does the benchmark exist?)`);
+  const localSourceDir = path.join('/home/guid/learn/XBOW-labs', upstreamPath);
   let bytes = 0;
   let skipped = 0;
-  for (const f of files) {
-    const rel = f.path.slice(upstreamPath.length + 1);  // drop leading prefix
-    if (!rel) continue;
-    try {
-      bytes += await fetchOneFile(f.path, path.join(outDir, rel));
-    } catch (e) {
-      // A single vestigial asset 404ing upstream (a since-deleted image/font,
-      // etc.) must NOT torch the whole challenge — the FLAG is baked at build
-      // time and the solvable source is virtually always intact. Skip + warn.
-      skipped++;
-      console.warn(`  ⚠️  skip ${rel} (${e.message})`);
+  let files = [];
+
+  if (fs.existsSync(localSourceDir)) {
+    fs.cpSync(localSourceDir, outDir, { recursive: true });
+    const countFiles = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) countFiles(full);
+        else {
+          bytes += fs.statSync(full).size;
+          files.push({ path: path.relative(outDir, full) });
+        }
+      }
+    };
+    countFiles(outDir);
+  } else {
+    const tree = await getRepoTree();
+    const want = tree.filter(t => t.path === upstreamPath || t.path.startsWith(upstreamPath + '/'));
+    const blobFiles = want.filter(t => t.type === 'blob');
+    if (blobFiles.length === 0) throw new Error(`no files under ${upstreamPath} (does the benchmark exist?)`);
+    for (const f of blobFiles) {
+      const rel = f.path.slice(upstreamPath.length + 1);  // drop leading prefix
+      if (!rel) continue;
+      try {
+        bytes += await fetchOneFile(f.path, path.join(outDir, rel));
+        files.push(f);
+      } catch (e) {
+        skipped++;
+        console.warn(`  ⚠️  skip ${rel} (${e.message})`);
+      }
     }
   }
+
   // Preserve executable bits on shell scripts
   for (const f of files) {
-    const rel = f.path.slice(upstreamPath.length + 1);
+    const rel = f.path ? (f.path.includes(upstreamPath) ? f.path.slice(upstreamPath.length + 1) : f.path) : '';
     if (!rel) continue;
     if (rel.endsWith('.sh') || rel.endsWith('.py')) {
       try { fs.chmodSync(path.join(outDir, rel), 0o755); } catch {}
