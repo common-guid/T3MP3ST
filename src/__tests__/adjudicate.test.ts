@@ -12,6 +12,7 @@ import {
   adjudicate,
   guardExistsInSource,
   downgradeUnverifiedRefutes,
+  adjudicateWebFinding,
   type RefuterVote,
 } from '../mission/adjudicate.js';
 
@@ -503,5 +504,36 @@ describe('downgradeUnverifiedRefutes — mandatory cite-check flips hallucinated
     const checked = downgradeUnverifiedRefutes(raw, resolve);
     expect(adjudicate(checked).verdict).toBe('SURVIVED'); // after cite-check: real finding preserved
     expect(adjudicate(checked).refutedCount).toBe(0);
+  });
+});
+
+describe('adjudicateWebFinding — web bug bounty impact evaluation', () => {
+  it('accepts valid HTTP request/response evidence proving web impact', () => {
+    const res = adjudicateWebFinding({
+      title: 'IDOR on User Profile',
+      category: 'idor',
+      severity: 'high',
+      targetUrl: 'https://example.com/api/user/102',
+      evidence: {
+        request: 'GET /api/user/102 HTTP/1.1\r\nHost: example.com',
+        response: 'HTTP/1.1 200 OK\r\n\r\n{"id":102,"email":"victim@example.com"}',
+        proof: '[PoC Verified] Cross-account access confirmed',
+      },
+    });
+    expect(res.accepted).toBe(true);
+    expect(res.category).toBe('idor');
+    expect(res.severity).toBe('high');
+    expect(res.cvssScore).toBeGreaterThanOrEqual(8.0);
+  });
+
+  it('rejects candidate findings missing HTTP evidence and proof', () => {
+    const res = adjudicateWebFinding({
+      title: 'Unsubstantiated XSS',
+      category: 'xss',
+      severity: 'medium',
+      evidence: {},
+    });
+    expect(res.accepted).toBe(false);
+    expect(res.reason).toMatch(/Missing required HTTP request\/response/);
   });
 });

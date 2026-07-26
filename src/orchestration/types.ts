@@ -60,16 +60,22 @@ export interface DecomposedQuery {
 }
 
 export type QueryCategory =
-  | 'data_flow'        // trace input propagation
-  | 'bounds_check'     // identify validation / guards
-  | 'type_analysis'    // sizeof, field layout, integer ranges
-  | 'reachability'     // is this code path reachable from entry point X?
-  | 'auth_check'       // authentication / authorization on the path
-  | 'config_analysis'  // default vs non-default configurations
-  | 'call_graph'       // who calls this, what does it call
-  | 'side_effect'      // what state does this function mutate
-  | 'protocol'         // wire format, serialization, parsing behavior
-  | 'general';         // anything else
+  | 'api_schema'         // REST, GraphQL, OpenAPI specs
+  | 'routing_structure'  // web route tables, URL paths, middleware chains
+  | 'http_header'        // headers, cookies, CORS, CSP
+  | 'auth_flow'          // authentication / authorization, JWT, OAuth, session logic
+  | 'business_logic'     // state transitions, workflows, multi-tenant isolation
+  | 'web_stack'          // web frameworks, CMS, client JS assets
+  | 'data_flow'          // trace input propagation
+  | 'bounds_check'       // identify validation / guards
+  | 'type_analysis'      // field layout, data types
+  | 'reachability'       // is this code path reachable from entry point X?
+  | 'auth_check'         // legacy auth check alias
+  | 'config_analysis'    // default vs non-default configurations
+  | 'call_graph'         // who calls this, what does it call
+  | 'side_effect'        // what state does this function mutate
+  | 'protocol'           // HTTP wire format, serialization, parsing behavior
+  | 'general';           // anything else
 
 // =============================================================================
 // QUERY RESULTS — what comes back from the worker

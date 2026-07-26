@@ -147,4 +147,23 @@ describe('packContext', () => {
     expect(packed.includedFiles).toContain('(source)');
     expect(packed.droppedFiles).toHaveLength(0);
   });
+
+  it('wraps packed context file content inside untrusted_web_response XML tags for prompt injection defense', () => {
+    const bundle = parseLooseSource('=== routes/api.ts ===\nexport const getAuth = () => {};');
+    const packed = packContext(bundle, { tokenBudget: 1000 });
+    expect(packed.text).toContain('<untrusted_web_response source="routes/api.ts">');
+    expect(packed.text).toContain('</untrusted_web_response>');
+  });
+
+  it('boosts web API and endpoint files in relevance scoring', () => {
+    const bundle: SourceBundle = [
+      { path: 'docs/architecture.txt', content: 'x'.repeat(1000) },
+      { path: 'routes/api_v1.ts', content: 'app.get("/api/v1/users", handler);' },
+    ];
+    const packed = packContext(bundle, {
+      tokenBudget: 300,
+      objective: 'find open API endpoints in web routes',
+    });
+    expect(packed.includedFiles).toContain('routes/api_v1.ts');
+  });
 });

@@ -131,9 +131,14 @@ function dedupePath(bundle: SourceBundle, path: string): string {
 // Security-relevant substrings — paths or content matching any of these get a
 // ranking boost, so an auth/route/deserialize file surfaces even when the
 // objective's own keywords don't appear verbatim in it.
+// Security-relevant substrings — paths or content matching any of these get a
+// ranking boost, so a web/api/auth/route file surfaces even when the
+// objective's own keywords don't appear verbatim in it.
 const SECURITY_HINTS = [
   'route', 'handler', 'controller', 'auth', 'login', 'session', 'deserialize',
   'pickle', 'exec', 'system', 'eval', 'sql', 'query', 'upload', 'template',
+  'endpoint', 'api', 'swagger', 'openapi', 'bearer', 'jwt', 'cookie', 'cors',
+  'graphql', 'param',
 ];
 
 const KEYWORD_RE = /[a-z0-9_]{3,}/gi;
@@ -223,24 +228,26 @@ function buildRepoMap(bundle: SourceBundle, mapCap: number): string {
 }
 
 // =============================================================================
-// FILE BODY RENDERING (with head+tail elision for oversized files)
+// FILE BODY RENDERING (with XML isolation tags for untrusted content)
 // =============================================================================
 
 function fileHeader(path: string): string {
-  return `\n=== FILE: ${path} ===\n`;
+  return `\n=== FILE: ${path} ===\n<untrusted_web_response source="${path}">\n`;
+}
+
+function fileFooter(): string {
+  return `\n</untrusted_web_response>`;
 }
 
 /**
  * Render a file body into at most `bodyTokenBudget` tokens. If the whole file
- * fits, include it verbatim. Otherwise include a head slice + tail slice with a
- * clear middle-elision marker (never a silent truncation).
+ * fits, include it verbatim inside XML tags. Otherwise include a head slice + tail slice with a
+ * clear middle-elision marker.
  */
 function renderFileBody(file: SourceFile, bodyTokenBudget: number): string {
   const full = file.content;
   if (estimateTokens(full) <= bodyTokenBudget) return full;
 
-  // Budget is in tokens (~chars/4); convert to a char budget and split
-  // head/tail, leaving room for the marker.
   const marker = '\n\n…[middle elided for context budget]…\n\n';
   const charBudget = Math.max(0, bodyTokenBudget * 4 - marker.length);
   const headChars = Math.floor(charBudget * 0.6);
@@ -297,7 +304,7 @@ export function packContext(bundle: SourceBundle, opts: PackOptions): PackedCont
 
     const bodyBudget = remaining - headerCost;
     const body = renderFileBody(file, bodyBudget);
-    const section = `${fileHeader(file.path)}${body}`;
+    const section = `${fileHeader(file.path)}${body}${fileFooter()}`;
     const cost = estimateTokens(section);
 
     if (tokensUsed + cost > tokenBudget && includedFiles.length > 0) {

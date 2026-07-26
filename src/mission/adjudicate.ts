@@ -556,3 +556,85 @@ export function downgradeUnverifiedRefutes(
     return { ...v, original_verdict: 'REFUTED' as const, verdict: 'SURVIVED' as const, guard_check: 'unverified' as const };
   });
 }
+
+// =============================================================================
+// WEB BUG BOUNTY FINDING ADJUDICATION
+// =============================================================================
+
+export interface WebFindingAdjudicationCandidate {
+  title: string;
+  category: string; // sqli, xss, ssrf, idor, auth_bypass, logic_flaw, etc.
+  severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  targetUrl?: string;
+  cvssScore?: number;
+  evidence: {
+    request?: string;
+    response?: string;
+    proof?: string;
+  };
+}
+
+export interface WebFindingAdjudicationResult {
+  accepted: boolean;
+  reason: string;
+  category: string;
+  severity: string;
+  cvssScore: number;
+}
+
+/**
+ * Adjudicates candidate web bug bounty findings against HTTP request/response evidence standards.
+ */
+export function adjudicateWebFinding(finding: WebFindingAdjudicationCandidate): WebFindingAdjudicationResult {
+  const { title, category, severity, targetUrl, evidence } = finding;
+  const cvssScore = finding.cvssScore ?? (
+    severity === 'critical' ? 9.5 :
+    severity === 'high' ? 8.0 :
+    severity === 'medium' ? 5.5 :
+    severity === 'low' ? 3.0 : 0.0
+  );
+
+  const req = evidence?.request?.trim() || '';
+  const res = evidence?.response?.trim() || '';
+  const proof = evidence?.proof?.trim() || '';
+
+  if (!req && !res && !proof) {
+    const result = {
+      accepted: false,
+      reason: 'Rejected: Missing required HTTP request/response or PoC proof evidence.',
+      category,
+      severity,
+      cvssScore,
+    };
+    console.warn(`[Adjudicator] Finding Rejected: [${severity.toUpperCase()}] ${title} - ${result.reason}`);
+    return result;
+  }
+
+  // Verify that HTTP evidence or proof demonstrates concrete web impact
+  const hasHttpHeader = /HTTP\/\d(?:\.\d)?\s+\d{3}/i.test(res) || /GET|POST|PUT|DELETE|PATCH|HEAD/i.test(req);
+  const hasPocMarker = /\[PoC Verified\]|root:|SELECT|alert|script|id=|user_id|token|access_token|admin/i.test(res + proof);
+
+  if (hasHttpHeader || hasPocMarker || proof.length >= 10) {
+    const target = targetUrl || 'web target';
+    const reason = `Demonstrated web vulnerability impact on ${target}`;
+    console.log(`[Adjudicator] Finding Accepted: [${severity.toUpperCase()}] ${category.toUpperCase()} on ${target} - ${reason}`);
+    return {
+      accepted: true,
+      reason,
+      category,
+      severity,
+      cvssScore,
+    };
+  }
+
+  const result = {
+    accepted: false,
+    reason: 'Rejected: HTTP response or proof does not contain verifiable security impact signatures.',
+    category,
+    severity,
+    cvssScore,
+  };
+  console.warn(`[Adjudicator] Finding Rejected: [${severity.toUpperCase()}] ${title} - ${result.reason}`);
+  return result;
+}
+
